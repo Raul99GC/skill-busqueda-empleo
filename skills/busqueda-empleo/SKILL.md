@@ -58,10 +58,30 @@ Actors sugeridos (confirma disponibilidad real en el Apify MCP conectado; si el 
 
 ### 3. Filtrar antes de calificar
 
-Descarta de inmediato (no llegan ni a scoring):
-- Cualquier vacante de una empresa en la lista de bloqueo de `perfil-candidato.md`.
-- Vacantes claramente **Senior / 5+ años** de experiencia obligatoria (el candidato no aplica a esas — lo mandarían lejos).
-- Vacantes con más de 7 días de publicadas.
+**Estos tres filtros son obligatorios y NUNCA se evalúan "a criterio" — siempre
+se corren vía `scripts/score_vacancy.py`, que ya los aplica automáticamente
+antes de calcular el score.** No decidas tú si una vacante "se ve senior" o
+"se ve reciente" — pásale el dict de la vacante al script y confía en su
+resultado (`disqualified`).
+
+- **Empresa bloqueada** → ver lista en `perfil-candidato.md`.
+- **Senior / Lead / Staff / Principal / Architect / 5+ años**: revisa TANTO
+  el título del puesto como la descripción de requisitos — un puesto puede
+  decir "Lead Backend Developer" solo en el título y nunca repetir "senior"
+  en el texto. El script ya revisa ambos campos (`title` y `seniority_text`),
+  por eso siempre debes pasarle el título real de la vacante en el campo
+  `title`, no solo un resumen.
+- **Antigüedad de publicación**: el script compara `posted_date_iso` (que TÚ
+  debes normalizar a formato `YYYY-MM-DD` a partir del texto crudo del
+  portal, ej. "hace 3 días", "posted 2 weeks ago") contra la fecha real del
+  sistema. **Antes de calificar cualquier vacante, obtén la fecha real
+  corriendo `date +%F` en la terminal del sandbox** (o `date.today()` en
+  Python) — nunca asumas en qué mes estás por tu propio razonamiento. Si el
+  portal dio una fecha relativa ("hace 2 meses"), conviértela tú a fecha
+  absoluta usando esa fecha real del sistema como referencia antes de
+  pasarla al script. Si no puedes determinar la fecha con confianza, no la
+  descartes automáticamente pero repórtala en el resumen final como "fecha
+  no verificable, revisar manualmente" — no la des por buena en silencio.
 - Duplicados (misma vacante ya vista en otra corrida del mismo mes — revisa contra lo que ya existe en Notion para ese mes antes de volver a registrar).
 
 ### 4. Calificar (match score + estrellas)

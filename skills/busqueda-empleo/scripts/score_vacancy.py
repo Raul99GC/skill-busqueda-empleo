@@ -23,6 +23,15 @@ solo el número. La skill (SKILL.md) es responsable de orquestar todo lo demás.
 """
 
 import re
+from datetime import date
+
+MAX_DAYS_SINCE_POSTED = 7
+
+SENIORITY_DISQUALIFY_KEYWORDS = [
+    "senior", "sr.", "sr ", "lead", "líder técnico", "lider tecnico",
+    "tech lead", "team lead", "staff", "principal", "arquitecto de software",
+    "architect",
+]
 
 BLOCKLIST_COMPANIES = {
     "bairesdev", "globant", "softtek", "tcs", "tata consultancy services",
@@ -61,11 +70,38 @@ def _extract_mxn_amount(text):
     return max(amounts) if amounts else None
 
 
-def _is_senior_disqualifying(seniority_text):
-    t = (seniority_text or "").lower()
-    if "senior" in t or "sr." in t or re.search(r"\b(5|6|7|8|9|10)\+?\s*(años|years)", t):
+def _is_senior_disqualifying(title, seniority_text):
+    """Revisa TANTO el título del puesto como el texto de seniority/requisitos.
+    Un puesto puede decir "Lead Developer" en el título y no repetirlo en la
+    descripción de años — por eso hay que revisar ambos campos, no solo uno."""
+    combined = f"{title or ''} {seniority_text or ''}".lower()
+    if any(k in combined for k in SENIORITY_DISQUALIFY_KEYWORDS):
+        return True
+    if re.search(r"\b(5|6|7|8|9|10)\+?\s*(años|years)", combined):
         return True
     return False
+
+
+def _is_too_old(posted_date_iso, today=None):
+    """Compara la fecha de publicación (formato YYYY-MM-DD) contra la fecha
+    REAL del sistema — nunca contra la "sensación" del modelo de qué mes es.
+    Devuelve (too_old: bool, days_elapsed: int|None, reason: str|None)."""
+    if not posted_date_iso:
+        return False, None, "sin fecha de publicación verificable — revisar manualmente"
+    try:
+        y, m, d = (int(p) for p in posted_date_iso.split("-"))
+        posted = date(y, m, d)
+    except Exception:
+        return False, None, f"fecha '{posted_date_iso}' no se pudo parsear como YYYY-MM-DD"
+
+    today = today or date.today()
+    days_elapsed = (today - posted).days
+
+    if days_elapsed < 0:
+        return False, days_elapsed, "fecha de publicación en el futuro — revisar manualmente"
+    if days_elapsed > MAX_DAYS_SINCE_POSTED:
+        return True, days_elapsed, None
+    return False, days_elapsed, None
 
 
 def _is_blocked_company(company):
@@ -73,19 +109,33 @@ def _is_blocked_company(company):
     return any(b in c for b in BLOCKLIST_COMPANIES)
 
 
-def score_vacancy(v):
+def score_vacancy(v, today=None):
+    """`today` debe venir de la fecha REAL del sistema (ej. `date +%F` en bash
+    o `datetime.date.today()` corrido en ese mismo momento) — nunca la
+    asumas ni la calcules de memoria en el modelo. Si no se pasa, el script
+    usa `date.today()` de Python al momento de ejecutarse, lo cual también
+    es confiable porque corre en el sandbox real."""
+    title = v.get("title", "")
     company = v.get("company", "")
     seniority_text = v.get("seniority_text", "")
     modality = (v.get("modality", "") or "").lower()
     location_text = (v.get("location_text", "") or "").lower()
     salary_text = v.get("salary_text", "")
     stack_text = (v.get("stack_text", "") or "").lower()
+    posted_date_iso = v.get("posted_date_iso", "")
 
     if _is_blocked_company(company):
         return {"score": 0, "stars": 0, "breakdown": {}, "disqualified": "empresa en lista de bloqueo"}
 
-    if _is_senior_disqualifying(seniority_text):
-        return {"score": 0, "stars": 0, "breakdown": {}, "disqualified": "vacante senior / 5+ años"}
+    if _is_senior_disqualifying(title, seniority_text):
+        return {"score": 0, "stars": 0, "breakdown": {}, "disqualified": "vacante Senior/Lead/Staff/Principal — no aplica al perfil"}
+
+    too_old, days_elapsed, date_note = _is_too_old(posted_date_iso, today=today)
+    if too_old:
+        return {
+            "score": 0, "stars": 0, "breakdown": {},
+            "disqualified": f"publicada hace {days_elapsed} días (máximo permitido: {MAX_DAYS_SINCE_POSTED})",
+        }
 
     breakdown = {}
 
@@ -149,7 +199,7 @@ def score_vacancy(v):
     total = sum(breakdown.values())
 
     if total < 65:
-        return {"score": total, "stars": 0, "breakdown": breakdown, "disqualified": "score menor a 65"}
+        return {"score": total, "stars": 0, "breakdown": breakdown, "disqualified": "score menor a 65", "date_warning": date_note}
 
     if total >= 91:
         stars = 5
@@ -158,11 +208,17 @@ def score_vacancy(v):
     else:
         stars = 3
 
-    return {"score": total, "stars": stars, "breakdown": breakdown, "disqualified": None}
+    return {"score": total, "stars": stars, "breakdown": breakdown, "disqualified": None, "date_warning": date_note}
 
 
 if __name__ == "__main__":
-    example = {
+    from datetime import timedelta
+
+    today = date.today()
+    reciente = today - timedelta(days=3)
+    vieja = today - timedelta(days=70)  # ej. mayo cuando "today" es julio
+
+    ok = {
         "title": "Desarrollador Backend Java Mid",
         "company": "Empresa Ejemplo",
         "location_text": "Remoto",
@@ -171,5 +227,12 @@ if __name__ == "__main__":
         "seniority_text": "3 años de experiencia",
         "stack_text": "java spring boot postgresql rest git",
         "portal": "linkedin",
+        "posted_date_iso": reciente.isoformat(),
     }
-    print(score_vacancy(example))
+    print("Vacante reciente y Mid:", score_vacancy(ok))
+
+    lead_en_titulo = dict(ok, title="Lead Backend Developer", posted_date_iso=reciente.isoformat())
+    print("Lead en el título (debe descartarse):", score_vacancy(lead_en_titulo))
+
+    vieja_pero_mid = dict(ok, posted_date_iso=vieja.isoformat())
+    print("Publicada hace 70 días (debe descartarse):", score_vacancy(vieja_pero_mid))
