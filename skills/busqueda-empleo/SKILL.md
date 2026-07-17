@@ -1,0 +1,89 @@
+---
+name: busqueda-empleo
+description: Busca vacantes de desarrollo backend/full stack para Raúl Córdoba Ginés en Computrabajo, LinkedIn, Indeed y portales ATS (Greenhouse, Ashby, Lever, etc.) usando los actors de Apify vía MCP, califica cada vacante con un match score 0-100, genera un CV en Markdown adaptado a cada una, y registra las que pasen 65% en una base de datos de Notion organizada por mes y portal. Úsala siempre que el usuario pida "buscar vacantes", "iteración de búsqueda de empleo", "correr la skill de empleo", o mencione portales de trabajo + Notion + CV en el mismo contexto.
+---
+
+# Búsqueda de empleo — Computrabajo / LinkedIn / Indeed / ATS + Notion + CV automático
+
+Esta skill corre en el AI Code Sandbox de Apify sobre opencode. Usa dos MCP:
+- **Apify MCP**: para invocar actors de scraping de vacantes.
+- **Notion MCP**: para crear/actualizar la página del mes y las filas de la base de datos.
+
+No asumas nombres exactos de tools MCP — al arrancar, lista las tools disponibles del servidor Apify y del servidor Notion conectados en esta sesión y úsalas tal como se llamen. Esta skill describe el flujo y las decisiones, no los nombres literales de función.
+
+## Archivos de referencia (léelos antes de ejecutar el flujo)
+
+- `references/perfil-candidato.md` — perfil completo del candidato: stack, experiencia, preferencias de ubicación/salario, empresas a evitar. Es la fuente de verdad para el matching.
+- `references/scoring-rubric.md` — cómo calcular el match score 0-100 y las estrellas.
+- `references/cv-instrucciones.md` — reglas exactas de formato/estilo para generar el CV en Markdown de cada vacante.
+- `references/notion-schema.md` — estructura de la base de datos de Notion y cómo organizar la página mensual.
+- `scripts/score_vacancy.py` — implementación determinista del rubric de scoring. Prefiere ejecutar este script sobre cada vacante (dict con los campos: title, company, location, modality, salary_text, seniority_text, stack_text, portal) en vez de calcular el score "a ojo" en el modelo — así el score es reproducible entre corridas.
+
+## Flujo paso a paso
+
+### 1. Preguntar al usuario (SIEMPRE al inicio de cada iteración)
+
+Muestra un menú numerado y espera respuesta antes de scrapear nada:
+
+```
+¿Qué portal(es) quieres que busque en esta iteración?
+1) Computrabajo
+2) LinkedIn Jobs
+3) Indeed
+4) ATS multi-plataforma (Greenhouse, Ashby, Lever, BambooHR, JazzHR, Personio,
+   Recruitee, Rippling, Rival, Teamtailor, JOIN.com)
+5) Todos los anteriores
+
+¿Algún filtro extra para esta iteración? (palabra clave específica, ciudad
+puntual, excluir alguna empresa adicional, etc.) — Enter para usar el perfil
+por default.
+```
+
+Si el usuario no da filtros extra, usa por default las keywords del perfil
+(`Java`, `Spring Boot`, `Node.js`, `Full Stack Developer`, `Backend Developer`,
+`TypeScript`) y las reglas de ubicación/salario de `perfil-candidato.md`.
+
+### 2. Buscar vacantes vía Apify MCP
+
+Para cada portal seleccionado, llama al actor correspondiente con:
+- Antigüedad de publicación: **máximo 7 días**. Si el actor no soporta filtro de fecha nativo, pide más resultados de los necesarios y descarta en el paso 4 los que tengan fecha de publicación > 7 días.
+- Meta mínima: **al menos 10 vacantes válidas** (después de filtrar, no antes). Si tras filtrar quedan menos de 10 y el portal tiene más páginas de resultados, pide otra página antes de rendirte. Si aun así no hay 10, entrega las que haya — no es un error, solo repórtalo al usuario al final.
+- Keywords: las del perfil o las que el usuario haya dado en el paso 1.
+
+Actors sugeridos (confirma disponibilidad real en el Apify MCP conectado; si el actor exacto no existe, busca el más parecido en el store vía la tool de búsqueda de actors del MCP):
+- Computrabajo → actor tipo "Computrabajo Jobs/Scraper" (LATAM, incluye México).
+- LinkedIn → actor tipo "LinkedIn Jobs Scraper".
+- Indeed → actor tipo "Jobs Scraper" combinado (LinkedIn+Indeed+Glassdoor) o uno dedicado a Indeed si existe.
+- ATS multi-plataforma → actor tipo "ATS Jobs Scraper" que cubre Greenhouse, Ashby, Lever, BambooHR, JazzHR, Personio, Recruitee, Rippling, Rival, Teamtailor, JOIN.com en una sola corrida.
+
+### 3. Filtrar antes de calificar
+
+Descarta de inmediato (no llegan ni a scoring):
+- Cualquier vacante de una empresa en la lista de bloqueo de `perfil-candidato.md`.
+- Vacantes claramente **Senior / 5+ años** de experiencia obligatoria (el candidato no aplica a esas — lo mandarían lejos).
+- Vacantes con más de 7 días de publicadas.
+- Duplicados (misma vacante ya vista en otra corrida del mismo mes — revisa contra lo que ya existe en Notion para ese mes antes de volver a registrar).
+
+### 4. Calificar (match score + estrellas)
+
+Corre `scripts/score_vacancy.py` sobre cada vacante restante. Reglas de negocio ya están en `scoring-rubric.md`, pero en resumen:
+- Score < 65 → descartar, no se registra en Notion.
+- Score 65–75 → 3★
+- Score 76–90 → 4★
+- Score 91–100 → 5★
+
+### 5. Generar el CV en Markdown
+
+Para cada vacante con score ≥ 65, genera un CV completo siguiendo **al pie de la letra** `references/cv-instrucciones.md` (orden de secciones, colores solo aplican a la versión Word/PDF — aquí es Markdown puro, pero respeta el mismo orden, tono, bullets validados y ajuste de tecnologías/resumen según la vacante). El resultado es un bloque de código Markdown que el usuario pueda copiar y pegar en su conversor de MD a PDF.
+
+### 6. Notion: página del mes + base de datos
+
+Sigue `references/notion-schema.md`. En resumen:
+- Hay **una sola base de datos maestra** de vacantes (no una por portal). El campo `Portal` y el campo `Mes` son propiedades de tipo select — así el usuario agrupa/filtra desde la UI de Notion sin que tú tengas que crear estructuras separadas.
+- Si no existe la página raíz "Búsqueda de Empleo", créala la primera vez.
+- Si no existe una página para el mes actual (ej. "Julio 2026"), créala como sub-página con una **vista enlazada (linked view)** de la base de datos maestra, filtrada por `Mes = <mes actual>` y agrupada por `Portal` por default.
+- Inserta una fila por vacante calificada, con el CV en la misma propiedad de texto que está junto al link para aplicar (ver esquema exacto en `notion-schema.md`).
+
+### 7. Reporte final al usuario (en el chat de opencode, no solo en Notion)
+
+Cierra cada iteración con un resumen corto: cuántas vacantes se encontraron por portal, cuántas pasaron el filtro de 65%, cuántas de 5★/4★/3★, y si algún portal no llegó a 10 vacantes explica por qué (pocas publicadas en 7 días, actor sin resultados, etc.). No repitas el detalle vacante por vacante en el chat — eso ya vive en Notion.
