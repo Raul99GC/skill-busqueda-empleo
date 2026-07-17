@@ -45,10 +45,46 @@ Si el usuario no da filtros extra, usa por default las keywords del perfil
 
 ### 2. Buscar vacantes vía Apify MCP
 
-Para cada portal seleccionado, llama al actor correspondiente con:
-- Antigüedad de publicación: **máximo 7 días**. Si el actor no soporta filtro de fecha nativo, pide más resultados de los necesarios y descarta en el paso 4 los que tengan fecha de publicación > 7 días.
-- Meta mínima: **al menos 10 vacantes válidas** (después de filtrar, no antes). Si tras filtrar quedan menos de 10 y el portal tiene más páginas de resultados, pide otra página antes de rendirte. Si aun así no hay 10, entrega las que haya — no es un error, solo repórtalo al usuario al final.
-- Keywords: las del perfil o las que el usuario haya dado en el paso 1.
+**Regla general: pide al actor resultados amplios, no exactos. El filtrado
+fino (fecha ≤7 días, seniority, stack, ubicación, empresa bloqueada) lo hace
+SIEMPRE el paso 3/4 con `score_vacancy.py` — nunca dependas de que el input
+del actor filtre bien por sí solo.** Muchos actors de portales de empleo
+tienen filtros de fecha, ubicación o keyword poco confiables o demasiado
+estrictos (locale distinto, sinónimos no reconocidos, radio de ubicación mal
+calculado) y eso hace que regresen 1-2 resultados aunque sí existan más
+vacantes válidas. Pedir de más y filtrar después siempre es más seguro que
+pedir "exacto" y quedarte corto.
+
+Para cada portal seleccionado:
+- Pide **al menos 30-40 resultados crudos** por keyword, no los 10 que
+  necesitas al final — la mayoría se va a caer en el filtrado.
+- Si el actor tiene un filtro de fecha nativo, **no lo actives** (o ponlo lo
+  más amplio posible, ej. "último mes") y deja que `_is_too_old()` en el
+  script sea el único filtro de fecha real. Los filtros de fecha nativos de
+  los actors muchas veces cuentan mal "hoy" o usan otra zona horaria.
+- Usa varias keywords por separado en vez de una sola combinada muy
+  específica (ej. corre "Java Developer", "Backend Developer", "Full Stack
+  Developer", "Node.js Developer" como búsquedas separadas del mismo actor,
+  en vez de un único query "Java Spring Boot Node.js TypeScript" que casi
+  nada va a matchear literal).
+- Ubicación: para remoto, no pongas ciudad — deja el filtro de ubicación
+  vacío/nacional y confía en el campo `modality` para clasificar remoto
+  después. Para híbrido/presencial, busca por cada ciudad permitida por
+  separado (Monterrey, Guadalajara, Tijuana, Puebla, Mérida, y CDMX/Edo. Méx
+  aparte) en vez de un filtro de radio que puede excluir de más.
+
+**Si después de todo esto un portal sigue regresando muy pocos resultados
+crudos (ej. menos de 10 antes de filtrar):**
+1. Quita el filtro de ubicación por completo y filtra ubicación tú mismo
+   sobre el texto libre del resultado.
+2. Prueba con una sola keyword genérica ("developer", "programador",
+   "desarrollador") y deja que el filtrado de stack en el score se encargue
+   de descartar lo que no aplique.
+3. Si el actor soporta paginar, pide la siguiente página en vez de asumir
+   que ya no hay más.
+4. Si aun así siguen siendo pocos, es un resultado real del mercado para ese
+   portal en esta iteración — repórtalo en el resumen final (paso 7), no lo
+   fuerces ni inventes vacantes.
 
 Actors sugeridos (confirma disponibilidad real en el Apify MCP conectado; si el actor exacto no existe, busca el más parecido en el store vía la tool de búsqueda de actors del MCP):
 - Computrabajo → actor tipo "Computrabajo Jobs/Scraper" (LATAM, incluye México).
