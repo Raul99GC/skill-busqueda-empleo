@@ -100,13 +100,16 @@ antes de calcular el score.** No decidas tú si una vacante "se ve senior" o
 "se ve reciente" — pásale el dict de la vacante al script y confía en su
 resultado (`disqualified`).
 
-- **Empresa bloqueada** → ver lista en `perfil-candidato.md`.
+- **Empresa bloqueada** → ver lista en `perfil-candidato.md` (coincidencia por palabra completa, no substring, para no dar falsos positivos con nombres cortos como "IDS").
 - **Senior / Lead / Staff / Principal / Architect / 5+ años**: revisa TANTO
   el título del puesto como la descripción de requisitos — un puesto puede
   decir "Lead Backend Developer" solo en el título y nunca repetir "senior"
   en el texto. El script ya revisa ambos campos (`title` y `seniority_text`),
   por eso siempre debes pasarle el título real de la vacante en el campo
-  `title`, no solo un resumen.
+  `title`, no solo un resumen. **Ojo con el falso positivo contrario:** si la
+  vacante dice algo como "apóyate con compañeros seniors" o "reportando a tu
+  Lead", eso describe al EQUIPO, no el nivel del puesto — el script ya
+  distingue este contexto y no descarta la vacante solo por esa mención.
 - **Antigüedad de publicación**: el script compara `posted_date_iso` (que TÚ
   debes normalizar a formato `YYYY-MM-DD` a partir del texto crudo del
   portal, ej. "hace 3 días", "posted 2 weeks ago") contra la fecha real del

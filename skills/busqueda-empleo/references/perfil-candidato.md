@@ -44,7 +44,7 @@
 ## Empresas a evitar SIEMPRE (banco de CVs / outsourcing puro — descartar en el paso de filtrado)
 BairesDev, Globant, Softtek, TCS (Tata Consultancy Services), Cognizant, Wipro,
 HCLTech, Infosys, Tech Mahindra, Luxoft, Encora, Wizeline, Capgemini, Softserve,
-Itransition, Motive, NTT DATA.
+Itransition, Motive, NTT DATA, IDS (ids-global.com).
 
 ## Vacantes ideales (peso positivo fuerte en el score)
 Java Developer Mid, Full Stack Java + Angular, Node.js Developer, Backend

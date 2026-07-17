@@ -10,12 +10,14 @@ Uso:
 {
     "title": "...",
     "company": "...",
+    "company_id": "...",         # opcional — ID de la empresa en el portal, si el actor lo da
     "location_text": "...",      # ciudad/estado tal como lo dio el portal
     "modality": "remoto|hibrido|presencial|",
     "salary_text": "...",        # texto crudo del salario, puede venir vacío
     "seniority_text": "...",     # texto crudo de años/nivel pedido
     "stack_text": "...",         # descripción completa / requisitos, para buscar keywords
     "portal": "...",
+    "posted_date_iso": "YYYY-MM-DD",
 }
 
 Este script NO decide qué actor de Apify llamar ni cómo escribir en Notion —
@@ -27,18 +29,37 @@ from datetime import date
 
 MAX_DAYS_SINCE_POSTED = 7
 
-SENIORITY_DISQUALIFY_KEYWORDS = [
-    "senior", "sr.", "sr ", "lead", "líder técnico", "lider tecnico",
-    "tech lead", "team lead", "staff", "principal", "arquitecto de software",
-    "architect",
+ROLE_NOUNS = r"(developer|engineer|dev|desarrollador(?:a)?|programador(?:a)?|ingeniero(?:a)?)"
+SENIORITY_WORDS = r"(senior|sr\.?|lead|staff|principal|architect|arquitecto(?:a)?)"
+
+# Frases que SÍ indican que el puesto en sí es senior/lead (no un compañero de equipo)
+SENIORITY_ROLE_PATTERNS = [
+    re.compile(rf"\b{SENIORITY_WORDS}s?\s+{ROLE_NOUNS}\b", re.IGNORECASE),   # "Senior Developer", "Lead Engineer"
+    re.compile(rf"\b{ROLE_NOUNS}\s+{SENIORITY_WORDS}s?\b", re.IGNORECASE),   # "Desarrollador Senior", "Ingeniero Lead"
+    re.compile(rf"\b(buscamos|solicitamos|vacante|puesto|posici[oó]n|position|role)\s+(de\s+|para\s+)?(un[ao]?\s+)?{SENIORITY_WORDS}s?\b", re.IGNORECASE),
+    re.compile(rf"\bnivel\s+{SENIORITY_WORDS}\b", re.IGNORECASE),
+    re.compile(rf"^\s*{SENIORITY_WORDS}s?\b", re.IGNORECASE),                # el texto empieza directo con "Senior ..." / "Lead ..."
+]
+
+# Frases que indican que la palabra se refiere a un COMPAÑERO/colega, no al rol vacante —
+# si esto matchea cerca de la palabra, NO se descalifica solo por eso.
+COLLEAGUE_CONTEXT_PATTERNS = [
+    re.compile(rf"\b(compa[ñn]er[oa]s?|equipo\s+de|junto\s+a|con\s+(un\s+)?otros?|apoy[oa]|mentor[ií]a|reportando\s+a|tu\s+lead)\b.{{0,25}}{SENIORITY_WORDS}", re.IGNORECASE),
+    re.compile(rf"{SENIORITY_WORDS}.{{0,25}}\b(compa[ñn]er[oa]s?|del\s+equipo|te\s+apoyar[aá]|te\s+guiar[aá])\b", re.IGNORECASE),
 ]
 
 BLOCKLIST_COMPANIES = {
     "bairesdev", "globant", "softtek", "tcs", "tata consultancy services",
     "cognizant", "wipro", "hcltech", "infosys", "tech mahindra", "luxoft",
     "encora", "wizeline", "capgemini", "softserve", "itransition", "motive",
-    "ntt data",
+    "ntt data", "ids", "ids global", "ids-global",
 }
+
+# IDs de empresa por portal, más confiables que el nombre (evita variaciones de
+# escritura o subsidiarias). Formato: "portal:id", ej. "linkedin:1035" o
+# "computrabajo:4821". Llénalo desde perfil-candidato.md conforme el usuario
+# vaya identificando IDs de empresas a evitar en cada portal.
+BLOCKLIST_COMPANY_IDS = set()
 
 STRONG_STACK = ["java", "spring boot", "spring", "node.js", "node", "typescript"]
 GOOD_STACK = ["react", "angular", "postgresql", "mysql", "mongodb", "rest", "git", "next.js"]
@@ -70,13 +91,51 @@ def _extract_mxn_amount(text):
     return max(amounts) if amounts else None
 
 
-def _is_senior_disqualifying(title, seniority_text):
-    """Revisa TANTO el título del puesto como el texto de seniority/requisitos.
-    Un puesto puede decir "Lead Developer" en el título y no repetirlo en la
-    descripción de años — por eso hay que revisar ambos campos, no solo uno."""
-    combined = f"{title or ''} {seniority_text or ''}".lower()
-    if any(k in combined for k in SENIORITY_DISQUALIFY_KEYWORDS):
+def _is_blocked_company(company, portal=None, company_id=None):
+    c = (company or "").lower()
+    if any(re.search(rf"\b{re.escape(b)}\b", c) for b in BLOCKLIST_COMPANIES):
         return True
+    if portal and company_id:
+        if f"{portal}:{company_id}" in BLOCKLIST_COMPANY_IDS:
+            return True
+    return False
+
+
+def _title_says_senior(title):
+    """El TÍTULO del puesto es la señal más confiable — si ahí dice
+    Senior/Lead/etc., casi siempre es el nivel real del puesto, no un colega.
+    Aun así se descarta la excepción rara de "Team Lead" como beneficio
+    (ej. "gana un viaje con tu Team Lead") con el mismo chequeo de contexto."""
+    t = (title or "")
+    if any(p.search(t) for p in COLLEAGUE_CONTEXT_PATTERNS):
+        return False
+    return bool(re.search(SENIORITY_WORDS, t, re.IGNORECASE))
+
+
+def _body_says_senior_role(seniority_text, stack_text=""):
+    """Revisa el cuerpo/descripción con patrones que exigen que la palabra
+    esté pegada a un sustantivo de rol o a una frase de "buscamos/vacante de",
+    para no descalificar por menciones de compañeros senior/lead."""
+    combined = f"{seniority_text or ''} {stack_text or ''}"
+    if any(p.search(combined) for p in COLLEAGUE_CONTEXT_PATTERNS):
+        # hay mención de colega cerca de la palabra — no la cuentes como rol,
+        # salvo que ADEMÁS haya un patrón fuerte de rol en otra parte del texto
+        stripped = combined
+        for p in COLLEAGUE_CONTEXT_PATTERNS:
+            stripped = p.sub("", stripped)
+        return any(p.search(stripped) for p in SENIORITY_ROLE_PATTERNS)
+    return any(p.search(combined) for p in SENIORITY_ROLE_PATTERNS)
+
+
+def _is_senior_disqualifying(title, seniority_text, stack_text=""):
+    """Descalifica solo si el PUESTO en sí es Senior/Lead/Staff/Principal/
+    Architect — nunca por mencionar compañeros senior o un lead como colega
+    ("apóyate con compañeros seniors", "reportando a tu Lead")."""
+    if _title_says_senior(title):
+        return True
+    if _body_says_senior_role(seniority_text, stack_text):
+        return True
+    combined = f"{title or ''} {seniority_text or ''}".lower()
     if re.search(r"\b(5|6|7|8|9|10)\+?\s*(años|years)", combined):
         return True
     return False
@@ -104,11 +163,6 @@ def _is_too_old(posted_date_iso, today=None):
     return False, days_elapsed, None
 
 
-def _is_blocked_company(company):
-    c = (company or "").lower()
-    return any(b in c for b in BLOCKLIST_COMPANIES)
-
-
 def score_vacancy(v, today=None):
     """`today` debe venir de la fecha REAL del sistema (ej. `date +%F` en bash
     o `datetime.date.today()` corrido en ese mismo momento) — nunca la
@@ -117,6 +171,8 @@ def score_vacancy(v, today=None):
     es confiable porque corre en el sandbox real."""
     title = v.get("title", "")
     company = v.get("company", "")
+    company_id = v.get("company_id", "")
+    portal = v.get("portal", "")
     seniority_text = v.get("seniority_text", "")
     modality = (v.get("modality", "") or "").lower()
     location_text = (v.get("location_text", "") or "").lower()
@@ -124,10 +180,10 @@ def score_vacancy(v, today=None):
     stack_text = (v.get("stack_text", "") or "").lower()
     posted_date_iso = v.get("posted_date_iso", "")
 
-    if _is_blocked_company(company):
+    if _is_blocked_company(company, portal=portal, company_id=company_id):
         return {"score": 0, "stars": 0, "breakdown": {}, "disqualified": "empresa en lista de bloqueo"}
 
-    if _is_senior_disqualifying(title, seniority_text):
+    if _is_senior_disqualifying(title, seniority_text, stack_text):
         return {"score": 0, "stars": 0, "breakdown": {}, "disqualified": "vacante Senior/Lead/Staff/Principal — no aplica al perfil"}
 
     too_old, days_elapsed, date_note = _is_too_old(posted_date_iso, today=today)
@@ -233,6 +289,15 @@ if __name__ == "__main__":
 
     lead_en_titulo = dict(ok, title="Lead Backend Developer", posted_date_iso=reciente.isoformat())
     print("Lead en el título (debe descartarse):", score_vacancy(lead_en_titulo))
+
+    mid_con_companeros_senior = dict(
+        ok,
+        seniority_text="3 años de experiencia. Trabajarás apoyándote con compañeros seniors y con tu Lead de equipo.",
+    )
+    print("Mid pero menciona compañeros senior/lead (NO debe descartarse):", score_vacancy(mid_con_companeros_senior))
+
+    vacante_ids = dict(ok, company="IDS Global")
+    print("Empresa IDS (debe descartarse por lista negra):", score_vacancy(vacante_ids))
 
     vieja_pero_mid = dict(ok, posted_date_iso=vieja.isoformat())
     print("Publicada hace 70 días (debe descartarse):", score_vacancy(vieja_pero_mid))
