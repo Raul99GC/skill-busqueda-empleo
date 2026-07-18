@@ -38,6 +38,20 @@ y criterios de ajuste por vacante sí aplican igual**.
 - Reutiliza los bullets ya validados (ver bloque abajo) y ajusta solo el
   orden/selección según relevancia para la vacante — no los reescribas desde
   cero salvo que ninguno encaje.
+- **Cópialos tal cual, palabra por palabra.** No los parafrasees, no los
+  acortes, no cambies verbos ni quites palabras — son texto ya validado por
+  el usuario. Cambiar aunque sea una palabra sin que aporte nada (ej. "Plan"
+  en vez de "Participé") es un error, no una mejora de estilo.
+- **Mínimo de bullets por experiencia**: usa entre 4 y 6 bullets para Stella
+  Tech y entre 4 y 6 para Vulcanis (hay 6 y 7 bullets validados
+  respectivamente — selecciona los más relevantes a la vacante, pero nunca
+  menos de 4). Un CV con una sola línea de experiencia en una empresa donde
+  trabajó casi 2 años se ve incompleto y le resta fuerza al candidato.
+- **Fechas de cada experiencia**: usa EXACTAMENTE las fechas de
+  `perfil-candidato.md` (Stella Tech: Enero 2025–Noviembre 2025; Vulcanis:
+  Febrero 2023–Octubre 2024). Nunca inventes ni aproximes fechas — si no las
+  tienes a la mano, vuelve a leer `perfil-candidato.md` antes de escribir el
+  CV.
 
 ## Resumen
 - Máximo 4-5 líneas de prosa, sin bullets.
@@ -57,6 +71,11 @@ y criterios de ajuste por vacante sí aplican igual**.
 - Formato: "Tecnologías: X · Y · Z"
 - Ordenar por relevancia para la vacante, no siempre igual (ej. vacante Java
   → Java primero; vacante Node.js → Node.js primero).
+- **La lista sale del stack REAL de esa empresa específica** (ver
+  `perfil-candidato.md`, sección "Experiencia profesional — datos exactos").
+  Stella Tech y Vulcanis usaron stacks distintos — nunca pongas la misma
+  línea de tecnologías en las dos experiencias, eso es una señal de que no
+  se está usando el dato real de cada una.
 
 ## Habilidades técnicas
 - Organizar en categorías, solo las relevantes al enfoque del CV: Lenguajes,
